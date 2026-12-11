@@ -1,5 +1,5 @@
-# by @rianixia
-#respect my work and give credit when use or modified.
+# OPLUS nandswap / hybridswap zram writeback (ColorOS 15)
+# Prepares /data/nandswap and starts init.oplus.nandswap.bin at boot.
     
 service init.oplus.nandswap /vendor/bin/init.oplus.nandswap.bin
     class late_start
