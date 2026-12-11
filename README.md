@@ -61,6 +61,10 @@ After boot, check `/data/local/tmp/zram_adapted.log`:
 - `ramplus.rc` wipes `/data/nandswap` at `post-fs-data` (before the binary runs),
   then recreates it with `encryption=None`; the binary starts at `on boot`.
 
+## References
+
+- OPLUS nandswap / hybridswap zram writeback implementation (ColorOS 15).
+
 ## License
 
-Free to use and modify. Credit `@rianixia` for the original `ramplus.rc`.
+Free to use and modify.
