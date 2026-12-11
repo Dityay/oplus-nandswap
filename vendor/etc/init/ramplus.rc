@@ -1,0 +1,19 @@
+# by @rianixia
+#respect my work and give credit when use or modified.
+    
+service init.oplus.nandswap /vendor/bin/init.oplus.nandswap.bin
+    class late_start
+    user root
+    group system
+    #seclabel u:r:su:s0
+    oneshot
+
+on post-fs-data
+    # wipe any swapfile / stale per_boot_ref fscrypt policy left by a previous
+    # boot, then recreate the dir unencrypted. Must happen before "on boot" below.
+    exec - root system -- /bin/rm -rf /data/nandswap
+    mkdir /data/nandswap 0700 root root encryption=None
+
+on boot
+    start init.oplus.nandswap
+    
