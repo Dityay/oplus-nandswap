@@ -90,14 +90,79 @@ static int write_text(const char* path, const char* val) {
     return rc;
 }
 
-static long get_prop_long(const char* key, long def_val) {
+static long get_prop_long_ex(const char* key, long def_val, int* present) {
     char buf[PROP_VALUE_MAX] = {0};
     int len = __system_property_get(key, buf);
+    if (present) *present = 0;
     if (len <= 0) return def_val;
     char* end = NULL;
     long v = strtol(buf, &end, 10);
     if (end == buf || *end != '\0') return def_val;
+    if (present) *present = 1;
     return v;
+}
+
+static long get_prop_long(const char* key, long def_val) {
+    return get_prop_long_ex(key, def_val, NULL);
+}
+
+static int set_prop_long(const char* key, long val) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%ld", val);
+    return __system_property_set(key, buf);
+}
+
+/* Return the cfg entry at idx, or -1 if cfg is malformed / idx is out of range. */
+static int gear_from_cfg(const char* cfg, long idx) {
+    if (cfg == NULL || idx < 0) return -1;
+    const char* p = cfg;
+    long i = 0;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') p++;
+        char* end = NULL;
+        long v = strtol(p, &end, 10);
+        if (end == p) return -1;
+        if (i == idx) return (v >= 1 && v <= 16) ? (int)v : -1;
+        i++;
+        p = end;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ',') {
+            p++;
+            continue;
+        }
+        if (*p == '\0') break;
+        return -1;
+    }
+    return -1;
+}
+
+/*
+ * ColorOS Settings writes the slider position to
+ * persist.sys.oplus.nandswap.lvl (an index into
+ * persist.sys.oplus.nandswap.cfg) and never updates .swapsize.
+ * Resolve the user's selection first, then fall back to .swapsize.
+ */
+static long resolve_swap_gb(char* cfg_out, size_t cfg_sz, long* lvl_out, int* lvl_present) {
+    long swapsize = get_prop_long("persist.sys.oplus.nandswap.swapsize", 4);
+    if (swapsize < 1) swapsize = 1;
+    if (swapsize > 16) swapsize = 16;
+
+    char cfg[PROP_VALUE_MAX] = {0};
+    int have_lvl = 0;
+    long lvl = get_prop_long_ex("persist.sys.oplus.nandswap.lvl", -1, &have_lvl);
+
+    if (cfg_out != NULL && cfg_sz > 0) {
+        if (__system_property_get("persist.sys.oplus.nandswap.cfg", cfg) <= 0) cfg[0] = '\0';
+        snprintf(cfg_out, cfg_sz, "%s", cfg);
+    }
+    if (lvl_out != NULL) *lvl_out = lvl;
+    if (lvl_present != NULL) *lvl_present = have_lvl;
+
+    if (!have_lvl || lvl < 0) return swapsize;
+    if (cfg[0] == '\0') return swapsize;
+
+    int gear = gear_from_cfg(cfg, lvl);
+    return (gear > 0) ? (long)gear : swapsize;
 }
 
 static int ensure_swapfile(uint64_t want_bytes, char* status_buf, size_t status_sz) {
@@ -297,9 +362,15 @@ static int native_mkswap(const char* dev_path, uint64_t disksize_bytes) {
 }
 
 int main(void) {
-    long swap_gb = get_prop_long("persist.sys.oplus.nandswap.swapsize", 4);
-    if (swap_gb < 1) swap_gb = 1;
-    if (swap_gb > 16) swap_gb = 16;
+    char cfg_buf[PROP_VALUE_MAX] = {0};
+    long lvl = -1;
+    int lvl_present = 0;
+    long swap_gb = resolve_swap_gb(cfg_buf, sizeof(cfg_buf), &lvl, &lvl_present);
+    long old_swap_gb = get_prop_long("persist.sys.oplus.nandswap.swapsize", 4);
+    int prop_set = 0;
+    if (old_swap_gb != swap_gb) {
+        prop_set = set_prop_long("persist.sys.oplus.nandswap.swapsize", swap_gb);
+    }
     long swap_mb = swap_gb * 1024L;
     long wb_mb = get_prop_long("persist.vendor.zram.wb_size_mb", 1024);
 
@@ -331,6 +402,20 @@ int main(void) {
         int flags = SWAP_FLAG_PREFER | ((32758 << SWAP_FLAG_PRIO_SHIFT) & SWAP_FLAG_PRIO_MASK);
         sw_rc = swapon(kZramDev, flags);
         sw_err = (sw_rc == 0) ? 0 : errno;
+    }
+
+    /*
+     * Mirror the effective size into .swapsize.curr, which is what the
+     * Settings UI reads (getExpandCurr / isRamExpandUserSetIneffective).
+     * Only do this once zram is actually up, so a failed boot keeps the
+     * previous value.
+     */
+    int curr_set = 0;
+    if (mk_rc == 0 && sw_rc == 0) {
+        long curr = get_prop_long("persist.sys.oplus.nandswap.swapsize.curr", -1);
+        if (curr != swap_gb) {
+            curr_set = set_prop_long("persist.sys.oplus.nandswap.swapsize.curr", swap_gb);
+        }
     }
 
     char final_bdev[64] = "none";
@@ -375,8 +460,9 @@ int main(void) {
         char log_line[256];
         int n = snprintf(
             log_line, sizeof(log_line),
-            "[vendor-c] swap=%ldM actual=%s wb=%s wblim=%ldM bdev=%s mkswap=%d(%d) swapon=%d(%d) hs=%d ns=%d\n",
-            swap_mb, actual_str, wb_status, wb_limit_mb, final_bdev, mk_rc, mk_err, sw_rc, sw_err, hs_rc, ns_rc);
+            "[vendor-c] swap=%ldM actual=%s wb=%s wblim=%ldM bdev=%s mkswap=%d(%d) swapon=%d(%d) hs=%d ns=%d cfg=%s lvl=%ld(%d) prop_set=%d curr_set=%d\n",
+            swap_mb, actual_str, wb_status, wb_limit_mb, final_bdev, mk_rc, mk_err, sw_rc, sw_err, hs_rc, ns_rc,
+            cfg_buf, lvl, lvl_present, prop_set, curr_set);
         if (n > 0) (void)write_all(lfd, log_line, (size_t)n);
         close(lfd);
     }
