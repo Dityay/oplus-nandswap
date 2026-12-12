@@ -1,6 +1,6 @@
 # oplus-nandswap
 
-Zram writeback (nandswap) for ColorOS / Android 15 (kunzite), replacing the
+Zram writeback (nandswap) for ColorOS, replacing the
 stock `init.oplus.nandswap.sh` flow.
 
 A small native binary that:
