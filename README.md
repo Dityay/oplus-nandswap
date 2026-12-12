@@ -1,6 +1,6 @@
 # oplus-nandswap
 
-Zram writeback (nandswap) for ColorOS 15 / Android 15 (kunzite), replacing the
+Zram writeback (nandswap) for ColorOS / Android 15 (kunzite), replacing the
 stock `init.oplus.nandswap.sh` flow.
 
 A small native binary that:
@@ -56,7 +56,7 @@ After boot, check `/data/local/tmp/zram_adapted.log`:
 
 ### Size selection
 
-On ColorOS 15 the Settings "RAM expansion" slider writes only
+On ColorOS the Settings "RAM expansion" slider writes only
 `persist.sys.oplus.nandswap.lvl` (the slider index). It does not update
 `persist.sys.oplus.nandswap.swapsize`, so a stock binary that reads only
 `.swapsize` keeps using the old size after a reboot.
@@ -83,9 +83,13 @@ If `.lvl` or `.cfg` is missing/malformed, the binary falls back to `.swapsize`
 - `ramplus.rc` wipes `/data/nandswap` at `post-fs-data` (before the binary runs),
   then recreates it with `encryption=None`; the binary starts at `on boot`.
 
+## Credits
+
+- OPLUS nandswap / hybridswap zram writeback implementation (ColorOS).
+
 ## References
 
-- OPLUS nandswap / hybridswap zram writeback implementation (ColorOS 15).
+- @rianixia
 
 ## License
 
